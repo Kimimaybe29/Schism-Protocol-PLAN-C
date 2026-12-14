@@ -63,18 +63,21 @@ tasks.register('verifyClients', JavaExec) {
     }
 }
 
-if (providers.gradleProperty('loomSoakId').isPresent()) {
-    def id = providers.gradleProperty('loomSoakId').get()
+def existingSoak = providers.gradleProperty('existingSoakId')
+if (existingSoak.isPresent() || providers.gradleProperty('loomSoakId').isPresent()) {
+    def external = existingSoak.isPresent()
+    def id = external ? existingSoak.get() : providers.gradleProperty('loomSoakId').get()
     if (!(id ==~ /[A-Za-z0-9_-]{1,32}/)) throw new GradleException('Invalid temporary soak id')
-    def staging = layout.buildDirectory.dir('pairs/pair-loom-' + id).get().asFile
+    def staging = layout.buildDirectory.dir((external ? 'pairs/pair-existing-' : 'pairs/pair-loom-') + id).get().asFile
     def host = new File(staging, 'A')
     loom.runs.client {
         runDirectory = layout.dir(provider { host })
         vmArg '-Xmx2048m'
         vmArg "-Duser.home=${staging.absolutePath}"
-        vmArg "-Dschism.test=${staging.absolutePath}"
+        vmArg "-Dschism.${external ? 'existing' : 'test'}=${staging.absolutePath}"
         vmArg '-Dschism.group=pair'
-        programArgs '--username', 'SchismTestA', '--width', '854', '--height', '480', '--offlineDeveloperMode'
+        programArgs '--username', (external ? 'SchismC1' : 'SchismTestA'),
+                '--width', (external ? '640' : '854'), '--height', (external ? '360' : '480'), '--offlineDeveloperMode'
     }
     tasks.named('runClient') {
         dependsOn preparePair

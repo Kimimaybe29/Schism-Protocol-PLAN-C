@@ -12,18 +12,20 @@ public final class PairLauncher {
         boolean externalHost = args.length == 4;
         Path root = externalHost ? Path.of(args[3]).toRealPath()
                 : Files.createTempDirectory(Files.createDirectories(Path.of(args[1])), "pair-");
+        boolean existing = externalHost && root.getFileName().toString().matches("pair-existing-[A-Za-z0-9_-]+");
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         List<Process> clients = new ArrayList<>();
         System.out.println("TEST DIRECTORY: " + root);
         try {
             if (externalHost) {
-                if (!root.getFileName().toString().matches("pair-loom-[A-Za-z0-9_-]+")
+                if ((!existing && !root.getFileName().toString().matches("pair-loom-[A-Za-z0-9_-]+"))
                         || !root.getParent().equals(Path.of(args[1]).toRealPath()))
                     throw new IllegalArgumentException("External host must use a clean local Loom test directory");
                 long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(75);
-                while (!Files.exists(root.resolve("A/spawned"))) {
-                    if (System.nanoTime() > limit || Files.exists(root.resolve("failure")))
-                        throw new IllegalStateException("Loom host did not create test world");
+                while (!Files.exists(root.resolve(existing ? "A/existing-ready" : "A/spawned"))) {
+                    if (System.nanoTime() > limit || Files.exists(root.resolve(existing ? "failure-A" : "failure")))
+                        throw new IllegalStateException(existing ? "First isolated client did not join requested server" :
+                                "Loom host did not create test world");
                     Thread.sleep(350);
                 }
             }
@@ -45,11 +47,11 @@ public final class PairLauncher {
                         "-Djava.io.tmpdir=" + temp, "-Dorg.lwjgl.system.SharedLibraryExtractPath=" + temp,
                         "-Dfabric.dli.config=" + config, "-Dfabric.dli.env=client",
                         "-Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient",
-                        "-Duser.home=" + root, "-Dschism.test=" + root, "-Dschism.group=pair",
+                        "-Duser.home=" + root, (existing ? "-Dschism.existing=" : "-Dschism.test=") + root, "-Dschism.group=pair",
                         "@launch.args", "net.fabricmc.devlaunchinjector.Main",
                         "--version", "26.3", "--assetIndex", "26.3-34", "--assetsDir", args[2],
-                        "--gameDir", dir.toString(), "--accessToken", "0", "--username", "SchismTest" + role,
-                        "--width", "800", "--height", "450", "--offlineDeveloperMode");
+                        "--gameDir", dir.toString(), "--accessToken", "0", "--username", existing ? "SchismC2" : ("SchismTest" + role),
+                        "--width", existing ? "640" : "800", "--height", existing ? "360" : "450", "--offlineDeveloperMode");
                 // Keep native libraries and launcher caches scoped to this disposable profile.
                 pb.environment().put("TMP", temp.toString());
                 pb.environment().put("TEMP", temp.toString());
@@ -77,7 +79,7 @@ public final class PairLauncher {
                     }
                 }
             }
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(330);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(existing ? 490 : 330);
             while (clients.stream().anyMatch(Process::isAlive)) {
                 for (var p : clients) {
                     if (!p.isAlive() && p.exitValue() != 0)
@@ -85,6 +87,23 @@ public final class PairLauncher {
                 }
                 if (System.nanoTime() > deadline) throw new IllegalStateException("Game test timed out");
                 Thread.sleep(500);
+            }
+            if (existing) {
+                boolean bothPassed = true;
+                for (String role : List.of("A", "B")) {
+                    Path report = root.resolve("result-" + role);
+                    if (!Files.isRegularFile(report)) {
+                        Path failure = root.resolve("failure-" + role);
+                        throw new IllegalStateException(role + (Files.isRegularFile(failure)
+                                ? ": " + Files.readString(failure) : " closed before result"));
+                    }
+                    String line = Files.readString(report);
+                    bothPassed &= line.startsWith("PASS ");
+                    System.out.println(line);
+                }
+                if (!bothPassed) throw new IllegalStateException("At least one fixture criterion is partial");
+                System.out.println("PASS: two isolated JVMs on requested localhost, five minute hold/movement/GUI/terrain test");
+                return;
             }
             long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
             while (externalHost && !Files.isRegularFile(root.resolve("A/result.txt")) && System.nanoTime() < limit)
