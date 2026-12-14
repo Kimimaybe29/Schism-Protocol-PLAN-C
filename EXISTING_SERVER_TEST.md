@@ -28,4 +28,4 @@
 - 只通过原版方块破坏路径操作，不伪造方块数据；服务端下发的本人挖掘统计增量和该块消失同时成立，才标记为归属确认。无法安全触及普通方块、遇到保护或统计未回传时，写 `PARTIAL`，而不是宣称成功。
 - 原始输出保存在 `build/pairs/pair-existing-*/`，其中 `result-A`、`result-B` 是去掉环境和其他玩家信息的状态摘要，`failure-A` / `failure-B` 是提前退出原因。不提交日志、账号数据或游戏目录。
 
-**本轮状态：** 已离线编译并通过 IPC 测试。已有服务器由项目另一个测试身份尝试陆续连接时返回白名单拒绝；PLAN C 尚未启动或请求登录。之前在隔离集成世界通过的 120 秒实测仍见 [VALIDATION.md](VALIDATION.md)，不要与本轮现有服务器联调混淆。
+**本轮状态：** 已完成现有服务器五分钟实测，详见 [VALIDATION_EXISTING_SERVER.md](VALIDATION_EXISTING_SERVER.md)。此前隔离集成世界两分钟测试仍见 [VALIDATION.md](VALIDATION.md)。
