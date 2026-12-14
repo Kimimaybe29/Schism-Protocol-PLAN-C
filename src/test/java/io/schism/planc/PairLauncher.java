@@ -17,11 +17,11 @@ public final class PairLauncher {
             for (String role : List.of("A", "B")) {
                 Path dir = Files.createDirectory(root.resolve(role));
                 Files.writeString(dir.resolve("options.txt"),
-                        "onboardAccessibility:false\ntutorialStep:none\nrenderDistance:3\nsimulationDistance:5\n"
+                        "version:5023\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:3\nsimulationDistance:5\n"
                         + "maxFps:30\nenableVsync:false\nsoundCategory_master:0.0\n");
                 // Long classpaths exceed the CreateProcess limit on Windows.
                 Files.writeString(dir.resolve("launch.args"), "-classpath\n\"" + cp + "\"\n", StandardCharsets.UTF_8);
-                var pb = new ProcessBuilder(java, "-Xms256m", "-Xmx1408m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=3",
+                var pb = new ProcessBuilder(java, "-Xms256m", "-Xmx1408m", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=3",
                         "-Duser.home=" + root, "-Dschism.test=" + root, "-Dschism.group=pair",
                         "-Dfabric.development=true", "-Dfabric.defaultModDistributionNamespace=official",
                         "-Dfabric.defaultMixinRemapType=static", "-Dlog4j2.formatMsgNoLookups=true",
@@ -29,6 +29,12 @@ public final class PairLauncher {
                         "--version", "26.3", "--assetIndex", "26.3-34", "--assetsDir", args[2],
                         "--gameDir", dir.toString(), "--accessToken", "0", "--username", "SchismTest" + role,
                         "--width", "560", "--height", "315", "--disableMultiplayer", "--disableChat");
+                // A disposable CI test should not claim a physical sound device.
+                pb.environment().put("ALSOFT_DRIVERS", "null");
+                String backend = System.getenv("SCHISM_TEST_BACKEND");
+                if ("vulkan".equals(backend) || "opengl".equals(backend)) {
+                    pb.command().addAll(List.of("--graphicsBackend", backend));
+                }
                 pb.directory(dir.toFile()).redirectErrorStream(true).redirectOutput(dir.resolve("console.log").toFile());
                 var p = pb.start();
                 System.out.println("Process " + role + ": " + p.pid());
