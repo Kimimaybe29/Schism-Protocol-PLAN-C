@@ -61,6 +61,9 @@ public final class PairLauncher {
                 if ("1".equals(System.getenv("SCHISM_TEST_C1"))) {
                     pb.command().add(1, "-XX:TieredStopAtLevel=1");
                 }
+                if (existing && "1".equals(System.getenv("SCHISM_EXISTING_TARGETED"))) {
+                    pb.command().add(1, "-Dschism.existingTargeted=true");
+                }
                 String backend = System.getenv("SCHISM_TEST_BACKEND");
                 if ("vulkan".equals(backend) || "opengl".equals(backend)) {
                     pb.command().addAll(List.of("--graphicsBackend", backend));
@@ -102,7 +105,9 @@ public final class PairLauncher {
                     System.out.println(line);
                 }
                 if (!bothPassed) throw new IllegalStateException("At least one fixture criterion is partial");
-                System.out.println("PASS: two isolated JVMs on requested localhost, five minute hold/movement/GUI/terrain test");
+                System.out.println("1".equals(System.getenv("SCHISM_EXISTING_TARGETED"))
+                        ? "PASS: supplemental C2 route validation (C1 switched only)"
+                        : "PASS: two isolated JVMs on requested localhost, five minute hold/movement/GUI/terrain test");
                 return;
             }
             long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);

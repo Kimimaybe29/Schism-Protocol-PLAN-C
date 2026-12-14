@@ -76,6 +76,7 @@ if (existingSoak.isPresent() || providers.gradleProperty('loomSoakId').isPresent
         vmArg "-Duser.home=${staging.absolutePath}"
         vmArg "-Dschism.${external ? 'existing' : 'test'}=${staging.absolutePath}"
         vmArg '-Dschism.group=pair'
+        if (external && providers.gradleProperty('existingTargeted').isPresent()) vmArg '-Dschism.existingTargeted=true'
         programArgs '--username', (external ? 'SchismC1' : 'SchismTestA'),
                 '--width', (external ? '640' : '854'), '--height', (external ? '360' : '480'), '--offlineDeveloperMode'
     }

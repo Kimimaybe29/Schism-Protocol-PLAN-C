@@ -29,3 +29,8 @@
 - 原始输出保存在 `build/pairs/pair-existing-*/`，其中 `result-A`、`result-B` 是去掉环境和其他玩家信息的状态摘要，`failure-A` / `failure-B` 是提前退出原因。不提交日志、账号数据或游戏目录。
 
 **本轮状态：** 已完成现有服务器五分钟实测，详见 [VALIDATION_EXISTING_SERVER.md](VALIDATION_EXISTING_SERVER.md)。此前隔离集成世界两分钟测试仍见 [VALIDATION.md](VALIDATION.md)。
+
+
+### 可选：C2 定向移动补测
+
+这是约 110 秒的独立补测，不替代五分钟主测试。C1 只验证切换和原版 GUI，不移动也不挖掘；短航点仅用于 C2。沿用上述两个终端的步骤，换一个全新 ID，终端 1 对 `runClient` 另加 `-PexistingTargeted`，终端 2 执行启动命令前设置 `$env:SCHISM_EXISTING_TARGETED = '1'`。两端必须使用同一补测目录。若不再运行补测，请移除此环境变量。

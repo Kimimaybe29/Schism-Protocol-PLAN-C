@@ -33,6 +33,7 @@ public final class ExistingServerSoak implements ClientModInitializer {
     private static final long SECOND = 1_000_000_000L, DURATION = 300 * SECOND, HOLD = 15 * SECOND;
     private static final int MAX_PHASES = 16;
     private Path root, profile;
+    private final boolean targeted = Boolean.getBoolean("schism.existingTargeted");
     private boolean first, joining, ready, finished, lastShown;
     private long deadline, start, phaseStart;
     private int tickStart, checks, phaseCount, forwardPhases, backPhases, lastPhase = -1, switchStage;
@@ -45,6 +46,9 @@ public final class ExistingServerSoak implements ClientModInitializer {
     private final Set<String> receivedChunks = new HashSet<>();
     private final Set<String> forwardChunks = new HashSet<>(), backwardChunks = new HashSet<>();
     private float baselineYaw;
+    private final Map<Long, Integer> cellsVisited = new HashMap<>();
+    private final ArrayDeque<BlockPos> waypoints = new ArrayDeque<>();
+    private long lastCell = Long.MIN_VALUE;
     private double trajectory, phaseDistance, furthest, actualJump, takeoff, maxForward, maxBackward;
     private int jumpTimer, currentMiningTick, beforeMined;
     private long nextStat;
@@ -174,7 +178,7 @@ public final class ExistingServerSoak implements ClientModInitializer {
                 log("SWITCH #" + (phase + 1) + " with own visible stock HUD/camera");
             }
         }
-        if (age >= DURATION && phase >= 12) {
+        if (age >= (targeted ? 110 * SECOND : DURATION) && phase >= (targeted ? 8 : 12)) {
             report(mc, age);
             return;
         }
@@ -194,6 +198,7 @@ public final class ExistingServerSoak implements ClientModInitializer {
             switchStage = 0;
             phaseCount++;
             backwards = phaseCount % 2 == 0;
+            waypoints.clear();
             controlTicks = contiguousTicks = 0;
             phaseStart = 0;
             phaseDistance = 0;
@@ -209,6 +214,12 @@ public final class ExistingServerSoak implements ClientModInitializer {
                 checks++;
                 inv.onClose();
                 switchStage = 1;
+                if (targeted && first) {
+                    // C1 is purely a switch partner; it already mined a natural block
+                    // in the main test, so don't drive it or disturb a second block.
+                    holdDone = true;
+                    phaseStart = now;
+                }
             } else {
                 check(++controlTicks < 30, "E did not open own stock inventory");
             }
@@ -219,7 +230,7 @@ public final class ExistingServerSoak implements ClientModInitializer {
             drive(mc, now);
             return;
         }
-        if (!mined && !awaitingStat && now < phaseStart + HOLD + 3 * SECOND) {
+        if (!(targeted && first) && !mined && !awaitingStat && now < phaseStart + HOLD + 3 * SECOND) {
             attemptMine(mc, now);
             return;
         }
@@ -270,7 +281,8 @@ public final class ExistingServerSoak implements ClientModInitializer {
         contiguousTicks++;
         if ((contiguousTicks % 6) == 1) {
             float preferred = baselineYaw + ((phaseCount / 3) % 2 == 0 ? 0f : 55f);
-            chooseHeading(mc, preferred, backwards);
+            if (!(targeted && !first && seekNewGround(mc, preferred, backwards)))
+                chooseHeading(mc, preferred, backwards);
         }
         if (mc.player.onGround() && jumpTimer == 0
                 && (contiguousTicks == 25 || needsStep(mc, backwards))) {
@@ -299,10 +311,72 @@ public final class ExistingServerSoak implements ClientModInitializer {
             }
         }
         lastPosition = p;
+        long key = BlockPos.asLong(mc.player.blockPosition().getX(), 0, mc.player.blockPosition().getZ());
+        if (key != lastCell) {
+            cellsVisited.merge(key, 1, Integer::sum);
+            lastCell = key;
+        }
         furthest = Math.max(furthest, flatDistance(origin, p));
         // Vanilla's cache exposes changes populated from the received chunk stream.
         var iter = mc.level.getChunkSource().addedLoadedChunks().iterator();
         while (iter.hasNext()) receivedChunks.add(Long.toString(iter.nextLong()));
+    }
+
+    /**
+     * Select a short walkable route through currently loaded chunks. This steers
+     * the view only; the one held vanilla movement key still does all movement.
+     */
+    private boolean seekNewGround(Minecraft mc, float preferred, boolean reverse) {
+        var player = mc.player;
+        if (!player.onGround() && waypoints.isEmpty()) return false;
+        Vec3 pos = player.position();
+        while (!waypoints.isEmpty()) {
+            BlockPos next = waypoints.peekFirst();
+            if (Math.hypot(next.getX() + .5 - pos.x, next.getZ() + .5 - pos.z) > .62) break;
+            waypoints.removeFirst();
+        }
+        if (waypoints.isEmpty() || player.horizontalCollision && contiguousTicks % 18 == 1) {
+            waypoints.clear();
+            var start = player.blockPosition().immutable();
+            var parents = new HashMap<BlockPos, BlockPos>();
+            var q = new ArrayDeque<BlockPos>();
+            parents.put(start, start);
+            q.add(start);
+            BlockPos best = start;
+            double maxScore = -Double.MAX_VALUE;
+            double ideal = Math.toRadians(preferred + (reverse ? 180 : 0));
+            while (!q.isEmpty() && parents.size() < 280) {
+                var cur = q.removeFirst();
+                for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    BlockPos projected = cur.relative(dir);
+                    if (Math.abs(projected.getX() - start.getX()) > 11
+                            || Math.abs(projected.getZ() - start.getZ()) > 11
+                            || !mc.level.hasChunkAt(projected)) continue;
+                    int surface = standY(mc, projected);
+                    if (surface == Integer.MIN_VALUE) continue;
+                    var next = new BlockPos(projected.getX(), surface, projected.getZ());
+                    if (surface > cur.getY() && !clear(mc, cur.above(2))) continue;
+                    if (parents.putIfAbsent(next, cur) != null) continue;
+                    q.add(next);
+                    double dx = next.getX() + .5 - pos.x, dz = next.getZ() + .5 - pos.z;
+                    double length = Math.hypot(dx, dz);
+                    if (length < 1.4) continue;
+                    double alongHeading = -Math.sin(ideal) * dx + Math.cos(ideal) * dz;
+                    double explore = Math.hypot(next.getX() + .5 - origin.x, next.getZ() + .5 - origin.z);
+                    double visits = cellsVisited.getOrDefault(BlockPos.asLong(next.getX(), 0, next.getZ()), 0);
+                    double score = length * .6 + alongHeading * .30 + explore * .48 - Math.min(visits, 9) * 1.9;
+                    if (score > maxScore) { maxScore = score; best = next; }
+                }
+            }
+            for (BlockPos n = best; !n.equals(start); n = parents.get(n)) waypoints.addFirst(n);
+        }
+        if (waypoints.isEmpty()) return false;
+        BlockPos next = waypoints.peekFirst();
+        float heading = (float)Math.toDegrees(Math.atan2(pos.x - next.getX() - .5, next.getZ() + .5 - pos.z));
+        mc.player.setYRot(heading - (reverse ? 180f : 0f));
+        mc.player.setXRot(0f);
+        if (next.getY() > player.blockPosition().getY() && player.onGround() && jumpTimer == 0) jumpTimer = 5;
+        return true;
     }
 
     private void chooseHeading(Minecraft mc, float yaw, boolean reverse) {
@@ -431,19 +505,21 @@ public final class ExistingServerSoak implements ClientModInitializer {
 
     private void report(Minecraft mc, long age) throws IOException {
         release(mc);
-        String row = name() + " peer=" + (first ? B : A) + " monotonicSeconds=" + rounded(age / (double) SECOND)
+        String row = (targeted ? first ? "SWITCH SUPPORT " : "TARGETED RETEST " : "") + name() + " peer=" + (first ? B : A) + " monotonicSeconds=" + rounded(age / (double) SECOND)
                 + " switchAcks=" + lastCompletedSwitch() + " visibleStockGuiChecks=" + checks
                 + " ownPlayerTicks=" + (mc.player.tickCount - tickStart) + " connectionUnchanged=true"
-                + " heldWPhases=" + forwardPhases + " heldSPhases=" + backPhases + " minHeldTicks=" + minContiguous
+                + " heldWPhases=" + forwardPhases + " heldSPhases=" + backPhases + " minHeldTicks=" + (forwardPhases + backPhases == 0 ? 0 : minContiguous)
                 + " maxWTravel=" + rounded(maxForward) + " maxSTravel=" + rounded(maxBackward)
                 + " totalTravel=" + rounded(trajectory) + " maxAwayFromSpawnPoint=" + rounded(furthest)
                 + " loadedOccupiedChunks=" + occupiedLoadedChunks.size() + " ownChunks=" + visitedChunks.size()
                 + " packetAddedChunks=" + receivedChunks.size() + " wChunks=" + forwardChunks.size()
                 + " sChunks=" + backwardChunks.size() + " jumpRise=" + rounded(actualJump)
                 + " block=" + minedEvidence + " blockActorEvidence=" + mined;
-        boolean passed = forwardPhases >= 2 && backPhases >= 2 && minContiguous >= 150 && maxForward > 16 && maxBackward > 16
+        boolean passed = targeted && first ? checks >= 7 && mc.player.tickCount - tickStart >= 1200
+                : forwardPhases >= 2 && backPhases >= 2 && minContiguous >= 150 && maxForward > 16 && maxBackward > 16
                 && occupiedLoadedChunks.size() >= 3 && forwardChunks.size() >= 2 && backwardChunks.size() >= 2
-                && checks >= 10 && mc.player.tickCount - tickStart >= 3500 && actualJump > .65 && mined;
+                && checks >= 10 && mc.player.tickCount - tickStart >= (targeted ? 1600 : 3500)
+                && actualJump > .65 && mined;
         stamp("result-" + role(), (passed ? "PASS " : "PARTIAL ") + row);
         log((passed ? "PASS " : "PARTIAL ") + row);
         finished = true;
