@@ -9,28 +9,56 @@ import java.util.concurrent.TimeUnit;
 public final class PairLauncher {
     public static void main(String[] args) throws Exception {
         String cp = Files.readString(Path.of(args[0])).replace('\\', '/');
-        Path root = Files.createTempDirectory(Files.createDirectories(Path.of(args[1])), "pair-");
+        boolean externalHost = args.length == 4;
+        Path root = externalHost ? Path.of(args[3]).toRealPath()
+                : Files.createTempDirectory(Files.createDirectories(Path.of(args[1])), "pair-");
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         List<Process> clients = new ArrayList<>();
         System.out.println("TEST DIRECTORY: " + root);
         try {
-            for (String role : List.of("A", "B")) {
+            if (externalHost) {
+                if (!root.getFileName().toString().matches("pair-loom-[A-Za-z0-9_-]+")
+                        || !root.getParent().equals(Path.of(args[1]).toRealPath()))
+                    throw new IllegalArgumentException("External host must use a clean local Loom test directory");
+                long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(75);
+                while (!Files.exists(root.resolve("A/spawned"))) {
+                    if (System.nanoTime() > limit || Files.exists(root.resolve("failure")))
+                        throw new IllegalStateException("Loom host did not create test world");
+                    Thread.sleep(350);
+                }
+            }
+            for (String role : externalHost ? List.of("B") : List.of("A", "B")) {
                 Path dir = Files.createDirectory(root.resolve(role));
                 Files.writeString(dir.resolve("options.txt"),
-                        "version:5023\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:3\nsimulationDistance:5\n"
+                        "version:5023\nonboardAccessibility:false\npauseOnLostFocus:false\ntutorialStep:none\nrenderDistance:3\nsimulationDistance:5\n"
                         + "maxFps:30\nenableVsync:false\nsoundCategory_master:0.0\n");
                 // Long classpaths exceed the CreateProcess limit on Windows.
                 Files.writeString(dir.resolve("launch.args"), "-classpath\n\"" + cp + "\"\n", StandardCharsets.UTF_8);
-                var pb = new ProcessBuilder(java, "-Xms256m", "-Xmx1408m", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=3",
+                var temp = Files.createDirectory(dir.resolve("tmp"));
+                var config = dir.resolve("fabric-launch.cfg");
+                Files.writeString(config, "commonProperties\n\tfabric.development=true\n"
+                        + "\tfabric.defaultModDistributionNamespace=official\n\tfabric.defaultMixinRemapType=static\n"
+                        + "\tlog4j2.formatMsgNoLookups=true\n");
+                var pb = new ProcessBuilder(java, "-Xms256m", "-Xmx1792m", "-XX:ActiveProcessorCount=4",
+                        "--enable-native-access=ALL-UNNAMED",
+                        "-XX:ErrorFile=" + dir.resolve("hs_err_pid%p.log"),
+                        "-Djava.io.tmpdir=" + temp, "-Dorg.lwjgl.system.SharedLibraryExtractPath=" + temp,
+                        "-Dfabric.dli.config=" + config, "-Dfabric.dli.env=client",
+                        "-Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient",
                         "-Duser.home=" + root, "-Dschism.test=" + root, "-Dschism.group=pair",
-                        "-Dfabric.development=true", "-Dfabric.defaultModDistributionNamespace=official",
-                        "-Dfabric.defaultMixinRemapType=static", "-Dlog4j2.formatMsgNoLookups=true",
-                        "@launch.args", "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                        "@launch.args", "net.fabricmc.devlaunchinjector.Main",
                         "--version", "26.3", "--assetIndex", "26.3-34", "--assetsDir", args[2],
                         "--gameDir", dir.toString(), "--accessToken", "0", "--username", "SchismTest" + role,
-                        "--width", "560", "--height", "315", "--disableMultiplayer", "--disableChat");
-                // A disposable CI test should not claim a physical sound device.
-                pb.environment().put("ALSOFT_DRIVERS", "null");
+                        "--width", "800", "--height", "450", "--offlineDeveloperMode");
+                // Keep native libraries and launcher caches scoped to this disposable profile.
+                pb.environment().put("TMP", temp.toString());
+                pb.environment().put("TEMP", temp.toString());
+                // Optional null driver for environments with no physical sound device.
+                if ("1".equals(System.getenv("SCHISM_TEST_NULL_AUDIO")))
+                    pb.environment().put("ALSOFT_DRIVERS", "null");
+                if ("1".equals(System.getenv("SCHISM_TEST_C1"))) {
+                    pb.command().add(1, "-XX:TieredStopAtLevel=1");
+                }
                 String backend = System.getenv("SCHISM_TEST_BACKEND");
                 if ("vulkan".equals(backend) || "opengl".equals(backend)) {
                     pb.command().addAll(List.of("--graphicsBackend", backend));
@@ -49,7 +77,7 @@ public final class PairLauncher {
                     }
                 }
             }
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(240);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(330);
             while (clients.stream().anyMatch(Process::isAlive)) {
                 for (var p : clients) {
                     if (!p.isAlive() && p.exitValue() != 0)
@@ -58,12 +86,16 @@ public final class PairLauncher {
                 if (System.nanoTime() > deadline) throw new IllegalStateException("Game test timed out");
                 Thread.sleep(500);
             }
+            long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (externalHost && !Files.isRegularFile(root.resolve("A/result.txt")) && System.nanoTime() < limit)
+                Thread.sleep(200);
             for (String role : List.of("A", "B")) {
                 Path report = root.resolve(role).resolve("result.txt");
                 System.out.println(role + ": " + Files.readString(report));
             }
+            System.out.println("Server: " + Files.readString(root.resolve("server-result")));
             if (clients.stream().anyMatch(p -> p.exitValue() != 0)) throw new IllegalStateException("Nonzero exit");
-            System.out.println("PASS: two production mod JVMs, F8 round trip, hidden fall, independent test worlds");
+            System.out.println("PASS: independent Fabric JVMs sharing a natural loopback world for 120+ s");
         } finally {
             Files.writeString(root.resolve("stop"), "");
             for (Process p : clients) {

@@ -1,7 +1,7 @@
 plugins { id 'net.fabricmc.fabric-loom' version '1.17.21' }
 
 group = 'io.schism'
-version = '0.1.0+26.3'
+version = '0.2.0+26.3'
 repositories { mavenCentral() }
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 
@@ -15,7 +15,10 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 25
 }
-processResources { filesMatching('fabric.mod.json') { expand version: project.version } }
+processResources {
+    inputs.property('modVersion', project.version)
+    filesMatching('fabric.mod.json') { expand version: project.version }
+}
 loom {
     mods { schism_plan_c { sourceSet sourceSets.main } }
     runs { client { client(); runDir 'run' } }
@@ -57,5 +60,39 @@ tasks.register('verifyClients', JavaExec) {
         def file = layout.buildDirectory.file('test-client-path.txt').get().asFile
         args file.absolutePath, layout.buildDirectory.dir('pairs').get().asFile.absolutePath,
             new File(gradle.gradleUserHomeDir, 'caches/fabric-loom/assets').absolutePath
+    }
+}
+
+if (providers.gradleProperty('loomSoakId').isPresent()) {
+    def id = providers.gradleProperty('loomSoakId').get()
+    if (!(id ==~ /[A-Za-z0-9_-]{1,32}/)) throw new GradleException('Invalid temporary soak id')
+    def staging = layout.buildDirectory.dir('pairs/pair-loom-' + id).get().asFile
+    def host = new File(staging, 'A')
+    loom.runs.client {
+        runDirectory = layout.dir(provider { host })
+        vmArg '-Xmx2048m'
+        vmArg "-Duser.home=${staging.absolutePath}"
+        vmArg "-Dschism.test=${staging.absolutePath}"
+        vmArg '-Dschism.group=pair'
+        programArgs '--username', 'SchismTestA', '--width', '854', '--height', '480', '--offlineDeveloperMode'
+    }
+    tasks.named('runClient') {
+        dependsOn preparePair
+        setClasspath((sourceSets.main.runtimeClasspath - sourceSets.main.output)
+                + files(tasks.jar.archiveFile, tasks.fixtureJar.archiveFile))
+        doFirst {
+            host.mkdirs()
+            def options = new File(host, 'options.txt')
+            if (options.exists()) throw new GradleException('Never reuse a Loom soak profile')
+            options.setText('''version:5023
+fullscreen:false
+onboardAccessibility:false
+pauseOnLostFocus:false
+soundCategory_master:0.0
+renderDistance:3
+simulationDistance:5
+maxFps:60
+''', 'UTF-8')
+        }
     }
 }

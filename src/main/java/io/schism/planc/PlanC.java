@@ -19,19 +19,13 @@ public final class PlanC implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("Schism-C");
     private static Board board;
     private static Board.View view;
-    private static boolean hidden, cycle, resumeMouse;
+    private static boolean hidden, resumeMouse, attemptedJoin;
+    private static int request = Board.STAY;
     private static long lastContact, nextPoll;
 
     @Override public void onInitializeClient() {
-        ClientLifecycleEvents.CLIENT_STARTED.register(mc -> {
-            try {
-                board = Board.join(System.getProperty("schism.group", "default"), mc.gameDirectory.toPath());
-                lastContact = System.nanoTime();
-                LOG.info("[PLAN-C] Started pid={}", ProcessHandle.current().pid());
-            } catch (IOException | RuntimeException e) {
-                LOG.error("[PLAN-C] Cannot join local group; staying visible", e);
-            }
-        });
+        ClientLifecycleEvents.CLIENT_STARTED.register(mc ->
+                LOG.info("[PLAN-C] Started pid={}", ProcessHandle.current().pid()));
         ClientTickEvents.END_CLIENT_TICK.register(PlanC::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> close());
     }
@@ -39,19 +33,32 @@ public final class PlanC implements ClientModInitializer {
     public static boolean isHidden() { return hidden; }
     public static Board.View current() { return view; }
 
-    /** Same entry point for F8 and the isolated integration test. */
-    public static boolean cycle() {
-        if (board == null || hidden || view == null || !view.selected()) return false;
-        cycle = true;
+    public static boolean hasFocus() {
+        return board != null && !hidden && view != null && view.selected();
+    }
+
+    public static boolean request(int target) {
+        if (!hasFocus()) return false;
+        request = target;
         return true;
     }
 
     private static void tick(Minecraft mc) {
-        if (board == null || !mc.isGameLoadFinished()) return;
+        if (!mc.isGameLoadFinished()) return;
+        if (!attemptedJoin && mc.gui.overlay() == null) {
+            attemptedJoin = true;
+            try {
+                board = Board.join(System.getProperty("schism.group", "default"), mc.gameDirectory.toPath(), mc.getUser().getName());
+                lastContact = System.nanoTime();
+            } catch (IOException | RuntimeException e) {
+                LOG.error("[PLAN-C] Cannot join local group; staying visible", e);
+            }
+        }
+        if (board == null) return;
         long now = System.nanoTime();
-        if (!cycle && now < nextPoll) return;
+        if (request == Board.STAY && now < nextPoll) return;
         try {
-            var response = board.poll(cycle);
+            var response = board.poll(request, hidden);
             if (response.isEmpty()) {
                 if (now - lastContact > TimeUnit.SECONDS.toNanos(5))
                     throw new IOException("Local controller did not respond");
@@ -59,7 +66,7 @@ public final class PlanC implements ClientModInitializer {
             }
             lastContact = now;
             nextPoll = now + TimeUnit.MILLISECONDS.toNanos(75);
-            cycle = false;
+            request = Board.STAY;
             var state = response.get();
             if (state.selected() == hidden) setVisible(mc, state.selected());
             if (!state.equals(view)) {
@@ -86,6 +93,7 @@ public final class PlanC implements ClientModInitializer {
             resumeMouse = mc.mouseHandler.isMouseGrabbed();
             KeyMapping.releaseAll();
             mc.mouseHandler.releaseMouse();
+            if (mc.gui.screen() instanceof SwitchScreen) mc.gui.setScreen(null);
             if (!SDL_HideWindow(handle)) throw new IOException("SDL refused to hide the window");
             hidden = true;
         } else {
@@ -104,6 +112,6 @@ public final class PlanC implements ClientModInitializer {
         }
         board = null;
         view = null;
-        cycle = false;
+        request = Board.STAY;
     }
 }
