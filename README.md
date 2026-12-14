@@ -1,3 +1,5 @@
+此为实验性的溜溜梅许愿项目，不建议用于生产环境
+
 # Schism Protocol - PLAN C · 独立 JVM
 
 每位玩家在独立 Minecraft 进程里运行，保留自己的世界连接、模组状态和存档。选人时移交的是**可见窗口**和键鼠控制，不搬运玩家对象，不重新登录。后台仍继续运行原版物理和网络逻辑。
@@ -71,3 +73,7 @@ B: elapsedMs=120268 switchHudChecks=7 identityUnchanged=true horizontalMovement=
 ```
 
 12 次交接均先隐藏旧窗口、再显示新窗口。原自写启动方式曾在资源加载阶段报 `jvm.dll / 0xC0000005`；改用上述宿主启动方式后通过。详见 [VALIDATION.md](VALIDATION.md)。
+
+## 现有本机服实测摘录
+
+完整记录见 [VALIDATION_EXISTING_SERVER.md](VALIDATION_EXISTING_SERVER.md)。两名玩家连续同服 **300.012 / 300.003 秒**，在两套 JVM 间切换 **15 次**，镜头与原版 GUI 抽查 **23/24**。每人完成四段 W、四段 S，每段至少 **15 秒**；C1 到访 **11** 个区块并挖掉一块草方块（服务端下发的挖掘统计确认）。C2 到访 **4** 个区块，离加入点最远 **9.266 格**；补测未改善移动范围，本轮未挖掘。
