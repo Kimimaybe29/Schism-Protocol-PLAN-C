@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "schism_plan_c",
+  "version": "${version}",
+  "name": "Schism Protocol - PLAN C",
+  "description": "Switch between separately launched Minecraft JVMs, keeping inactive clients running.",
+  "environment": "client",
+  "entrypoints": { "client": [ "io.schism.planc.PlanC" ] },
+  "mixins": [ "schism-c.mixins.json" ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

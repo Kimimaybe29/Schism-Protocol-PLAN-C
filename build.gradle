@@ -1,0 +1,61 @@
+plugins { id 'net.fabricmc.fabric-loom' version '1.17.21' }
+
+group = 'io.schism'
+version = '0.1.0+26.3'
+repositories { mavenCentral() }
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+
+dependencies {
+    minecraft 'com.mojang:minecraft:26.3'
+    implementation 'net.fabricmc:fabric-loader:0.20.1'
+    implementation 'net.fabricmc.fabric-api:fabric-api:0.166.2+26.3'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+processResources { filesMatching('fabric.mod.json') { expand version: project.version } }
+loom {
+    mods { schism_plan_c { sourceSet sourceSets.main } }
+    runs { client { client(); runDir 'run' } }
+}
+
+// These tests spawn two plain Java processes; no JUnit, accounts or game assets.
+tasks.register('verifyIpc', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.output + sourceSets.main.output
+    mainClass = 'io.schism.planc.IpcTest'
+}
+test {
+    dependsOn verifyIpc
+    // The standalone main-based tests don't need a framework runner.
+    exclude '**/*'
+}
+
+// Two real Fabric clients load the production jar and a separate test-only mod.
+// The launcher never touches production saves or installs the test mod in the jar.
+tasks.register('fixtureJar', Jar) {
+    archiveClassifier = 'test-only'
+    destinationDirectory = layout.buildDirectory.dir('fixture')
+    from sourceSets.test.output
+}
+
+tasks.register('preparePair') {
+    dependsOn jar, fixtureJar, 'configureClientLaunch'
+    doLast {
+        def cp = files(tasks.jar.archiveFile, tasks.fixtureJar.archiveFile) + (sourceSets.main.runtimeClasspath - sourceSets.main.output)
+        def file = layout.buildDirectory.file('test-client-path.txt').get().asFile
+        file.setText(cp.asPath, 'UTF-8')
+    }
+}
+tasks.register('verifyClients', JavaExec) {
+    dependsOn preparePair
+    classpath = sourceSets.test.output
+    mainClass = 'io.schism.planc.PairLauncher'
+    doFirst {
+        def file = layout.buildDirectory.file('test-client-path.txt').get().asFile
+        args file.absolutePath, layout.buildDirectory.dir('pairs').get().asFile.absolutePath,
+            new File(gradle.gradleUserHomeDir, 'caches/fabric-loom/assets').absolutePath
+    }
+}

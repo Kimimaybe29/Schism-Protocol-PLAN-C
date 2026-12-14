@@ -1,0 +1,14 @@
+.gradle/
+build/
+out/
+run/
+runs/
+.idea/
+*.iml
+*.log
+*.hprof
+.vscode/
+*.jfr
+hs_err_*
+*.tmp
+.DS_Store
