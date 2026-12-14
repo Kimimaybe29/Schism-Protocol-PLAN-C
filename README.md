@@ -54,3 +54,16 @@ PowerShell，仓库根目录：
 ## 当前边界
 
 暂未针对公开服务器、真实账号、第三方整合包、Baritone、Xaero、独占全屏或其他显卡验证。后台限帧不释放已分配的堆或显存，也不等于静音。没有做切换延迟基准。Ctrl+F6 是进程列表，而非 Tandem 的账号管理器。
+
+## 实机日志摘录（2026-12-14）
+
+Minecraft 26.3 / Fabric，Windows，默认 Overworld，种子 `20261214`。以下为本地 `server-result` 与两份 `result.txt` 的验收字段，省略 UUID，数值保留必要精度。实测用标准 Fabric Loom 启动 A、独立 JVM 启动 B，仅通过 IPv4 回环连接。
+
+```text
+server: minecraft:overworld seed=20261214 noise generator elapsedMs=120230 switchAcks=12 serverSamples=488 serverTickDeltas=2435,2435
+server: bothAttributedMinedBlocks=true (1,64,36) minecraft:grass_block; (18,65,38) minecraft:snow
+A: elapsedMs=120297 switchHudChecks=7 identityUnchanged=true horizontalMovement=2.4955 jump=1.2000 inventoryOwner=true
+B: elapsedMs=120268 switchHudChecks=7 identityUnchanged=true horizontalMovement=2.4656 jump=1.2522 inventoryOwner=true
+```
+
+12 次交接均先隐藏旧窗口、再显示新窗口。原自写启动方式曾在资源加载阶段报 `jvm.dll / 0xC0000005`；改用上述宿主启动方式后通过。详见 [VALIDATION.md](VALIDATION.md)。
